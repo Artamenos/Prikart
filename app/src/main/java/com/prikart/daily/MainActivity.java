@@ -14,12 +14,14 @@ import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Space;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -37,6 +39,7 @@ import java.security.SecureRandom;
 import java.security.spec.KeySpec;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Iterator;
@@ -61,11 +64,20 @@ public class MainActivity extends Activity {
     private static final int BLUE = Color.rgb(72, 124, 255);
     private static final int PURPLE = Color.rgb(127, 95, 255);
     private static final int GREEN = Color.rgb(68, 190, 150);
+    private static final int MONEY = Color.rgb(74, 179, 218);
+    private static final int INCOME = Color.rgb(34, 217, 130);
+    private static final int EXPENSE = Color.rgb(255, 68, 86);
+    private static final int RED = Color.rgb(238, 82, 96);
     private static final int RADIUS = 4;
+
+    private static final String[] TASK_TYPES = {"Срочно", "Отложить", "Можно пропустить"};
+    private static final String[] UPPER_EXERCISES = {"Отжимания", "Жим плечами", "Тяга к поясу", "Сгибания рук", "Разгибания рук", "Планка"};
+    private static final String[] LOWER_EXERCISES = {"Приседания", "Выпады", "Ягодичный мост", "Подъемы на икры", "Скручивания", "Лодочка"};
 
     private SecureStore store;
     private JSONObject database;
     private String today;
+    private String todayLabel;
     private String screen = "locked";
 
     @Override
@@ -73,6 +85,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
         today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        todayLabel = displayDate(new Date());
         store = new SecureStore(this);
         database = store.load();
 
@@ -132,38 +145,45 @@ public class MainActivity extends Activity {
 
     private void showHome() {
         screen = "home";
-        LinearLayout root = base("Сегодня", today);
-        root.addView(dayStrip());
-        root.addView(space(8));
+        LinearLayout root = base(todayLabel, "");
+        root.addView(space(280));
 
         LinearLayout rowOne = row();
-        rowOne.addView(homeTile("✓", "Задачи", taskSummary(), completed(dayArray("tasks")), Math.max(dayArray("tasks").length(), 1), PURPLE, v -> showTasks()), tileParams(true));
-        rowOne.addView(homeTile("◆", "Тренировки", workoutSummary(), completed(dayArray("workouts")), Math.max(dayArray("workouts").length(), 1), BLUE, v -> showWorkouts()), tileParams(false));
+        rowOne.addView(homeTile("\uD83D\uDCCB", "\u0417\u0430\u0434\u0430\u0447\u0438", taskSummary(), PURPLE, false, 0, 1, taskCategorySummary(), v -> showTasks()), tileParams(true));
+        rowOne.addView(homeTile("\uD83C\uDFCB\uFE0F", "\u0422\u0440\u0435\u043d\u0438\u0440\u043e\u0432\u043a\u0438", workoutSummary(), BLUE, true, completed(dayArray("workouts")), workoutGoal(), "", v -> showWorkouts()), tileParams(false));
         root.addView(rowOne);
 
         LinearLayout rowTwo = row();
-        rowTwo.addView(homeTile(moodEmoji(dayObject("mood").optInt("level", 0)), "Эмоции", moodSummaryShort(), dayObject("mood").optInt("level", 0), 5, CYAN, v -> showMood()), tileParams(true));
-        rowTwo.addView(homeTile("₽", "Финансы", financeSummaryShort(), financeProgress(), 100, GREEN, v -> showFinance()), tileParams(false));
+        rowTwo.addView(homeTile("\u00AF\\_(\u30C4)_/\u00AF", "\u042d\u043c\u043e\u0446\u0438\u0438", moodInlineStatus(), CYAN, false, 0, 1, "", v -> showMood()), tileParams(true));
+        rowTwo.addView(homeTile("\u20BD", "\u0424\u0438\u043d\u0430\u043d\u0441\u044b", financeInlineStatus(), MONEY, false, 0, 1, "", v -> showFinance()), tileParams(false));
         root.addView(rowTwo);
 
-        root.addView(space(10));
+        root.addView(space(8));
         root.addView(button("История", PANEL_2, v -> showHistory()));
         setContentView(scroll(root));
     }
 
     private void showTasks() {
         screen = "tasks";
-        LinearLayout root = section("Задачи", "Быстро отметить день");
-        root.addView(progressCard("Прогресс задач", completed(dayArray("tasks")), dayArray("tasks").length(), PURPLE));
+        LinearLayout root = section("Задачи", "Дела дня");
+        root.addView(infoCard("Категории", taskCategorySummary(), PURPLE));
+        root.addView(space(4));
+
         EditText title = input("Название задачи");
-        EditText type = input("Тип: срочная / план / отложить");
+        EditText description = input("Описание задачи");
+        description.setMinLines(1);
+        description.setMaxLines(1);
+        Spinner type = spinner(TASK_TYPES);
         root.addView(title);
+        root.addView(description);
         root.addView(type);
+        root.addView(space(2));
         root.addView(button("Добавить задачу", PURPLE, v -> {
             if (empty(title)) return;
             JSONObject task = new JSONObject();
             put(task, "title", text(title));
-            put(task, "type", textOr(type, "срочная"));
+            put(task, "description", text(description));
+            put(task, "type", selected(type));
             put(task, "done", false);
             dayArray("tasks").put(task);
             saveAnd(() -> showTasks());
@@ -181,80 +201,212 @@ public class MainActivity extends Activity {
         for (int i = 0; i < tasks.length(); i++) {
             JSONObject task = tasks.optJSONObject(i);
             if (task == null) continue;
-            int index = i;
-            CheckBox box = checkItem((task.optBoolean("done") ? "✓ " : "") + task.optString("title") + "\n" + task.optString("type"));
-            box.setChecked(task.optBoolean("done"));
-            box.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                JSONObject item = dayArray("tasks").optJSONObject(index);
-                if (item != null) {
-                    put(item, "done", isChecked);
-                    store.save(database);
-                    showTasks();
-                }
-            });
-            root.addView(box);
+            root.addView(taskCard(task, i));
         }
+    }
+
+    private View taskCard(JSONObject task, int index) {
+        LinearLayout card = editableCard(taskEmoji(task.optString("type")) + " " + task.optString("title"), task.optString("description"), PURPLE);
+        CheckBox done = checkItem("Выполнено");
+        done.setChecked(task.optBoolean("done"));
+        done.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            JSONObject item = dayArray("tasks").optJSONObject(index);
+            if (item != null) {
+                put(item, "done", isChecked);
+                store.save(database);
+                showTasks();
+            }
+        });
+        card.addView(done);
+        card.addView(editDeleteRow(v -> showEditTask(index), v -> {
+            dayArray("tasks").remove(index);
+            saveAnd(() -> showTasks());
+        }));
+        return card;
+    }
+
+    private void showEditTask(int index) {
+        screen = "task_edit";
+        JSONObject task = dayArray("tasks").optJSONObject(index);
+        if (task == null) {
+            showTasks();
+            return;
+        }
+        LinearLayout root = section("Задачи", "Редактирование");
+        EditText title = input("Название задачи");
+        title.setText(task.optString("title"));
+        EditText description = input("Описание задачи");
+        description.setMinLines(1);
+        description.setMaxLines(1);
+        description.setText(task.optString("description"));
+        Spinner type = spinner(TASK_TYPES);
+        setSpinner(type, task.optString("type"));
+        CheckBox done = checkItem("Выполнено");
+        done.setChecked(task.optBoolean("done"));
+        root.addView(title);
+        root.addView(description);
+        root.addView(type);
+        root.addView(done);
+        root.addView(space(2));
+        root.addView(button("Сохранить", PURPLE, v -> {
+            if (empty(title)) return;
+            put(task, "title", text(title));
+            put(task, "description", text(description));
+            put(task, "type", selected(type));
+            put(task, "done", done.isChecked());
+            saveAnd(() -> showTasks());
+        }));
+        root.addView(button("Удалить", RED, v -> {
+            dayArray("tasks").remove(index);
+            saveAnd(() -> showTasks());
+        }));
+        setContentView(scroll(root));
     }
 
     private void showWorkouts() {
         screen = "workouts";
-        LinearLayout root = section("Тренировки", "Подходы, повторы, чекбоксы");
-        root.addView(progressCard("Прогресс тренировки", completed(dayArray("workouts")), dayArray("workouts").length(), BLUE));
-        EditText type = input("Тип тренировки");
-        EditText exercise = input("Упражнение / подход");
-        EditText reps = input("Повторы");
+        LinearLayout root = section("Тренировки", "Цель, зона, подходы");
+        JSONObject meta = dayObject("workoutMeta");
+        String zone = meta.optString("zone", "upper");
+        root.addView(progressCard("Прогресс дня", completed(dayArray("workouts")), workoutGoal(), BLUE));
+        root.addView(space(4));
+
+        EditText goal = input("Цель на день: подходов");
+        goal.setInputType(InputType.TYPE_CLASS_NUMBER);
+        goal.setText(String.valueOf(workoutGoal()));
+        root.addView(goal);
+        root.addView(space(2));
+        root.addView(button("Сохранить цель", BLUE, v -> {
+            put(meta, "goal", Math.max(1, parseInt(text(goal), workoutGoal())));
+            store.save(database);
+            showWorkouts();
+        }));
+
+        LinearLayout zones = row();
+        zones.addView(button(zone.equals("upper") ? "Верх ✓" : "Верх", zone.equals("upper") ? BLUE : PANEL_2, v -> {
+            put(meta, "zone", "upper");
+            store.save(database);
+            showWorkouts();
+        }), actionParams(true));
+        zones.addView(button(zone.equals("lower") ? "Низ ✓" : "Низ", zone.equals("lower") ? BLUE : PANEL_2, v -> {
+            put(meta, "zone", "lower");
+            store.save(database);
+            showWorkouts();
+        }), actionParams(false));
+        root.addView(zones);
+        root.addView(space(4));
+
+        Spinner exercise = spinner(zone.equals("upper") ? UPPER_EXERCISES : LOWER_EXERCISES);
+        EditText sets = input("Количество подходов");
+        sets.setInputType(InputType.TYPE_CLASS_NUMBER);
+        EditText reps = input("Повторы в подходе");
         reps.setInputType(InputType.TYPE_CLASS_NUMBER);
-        root.addView(type);
         root.addView(exercise);
+        root.addView(sets);
         root.addView(reps);
-        root.addView(button("Добавить подход", BLUE, v -> {
-            if (empty(exercise)) return;
+        root.addView(space(2));
+        root.addView(button("Добавить упражнение", BLUE, v -> {
+            if (empty(sets)) return;
             JSONObject item = new JSONObject();
-            put(item, "type", textOr(type, "тренировка"));
-            put(item, "exercise", text(exercise));
-            put(item, "reps", textOr(reps, "0"));
+            put(item, "zone", zone);
+            put(item, "exercise", selected(exercise));
+            put(item, "sets", parseInt(text(sets), 1));
+            put(item, "reps", parseInt(text(reps), 0));
             put(item, "done", false);
             dayArray("workouts").put(item);
             saveAnd(() -> showWorkouts());
         }));
+        root.addView(infoCard("Как выбран список", "Сначала выбираешь зону: Верх или Низ. После этого упражнение выбирается из готового списка, чтобы не писать его вручную.", BLUE));
         addWorkoutList(root);
         setContentView(scroll(root));
     }
 
     private void addWorkoutList(LinearLayout root) {
         JSONArray items = dayArray("workouts");
-        root.addView(subtitle("Подходы"));
+        root.addView(subtitle("Упражнения"));
         if (items.length() == 0) {
-            root.addView(emptyState("Пока подходов нет"));
+            root.addView(emptyState("Пока упражнений нет"));
         }
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
-            int index = i;
-            CheckBox box = checkItem(item.optString("type") + "\n" + item.optString("exercise") + " · " + item.optString("reps") + " повт.");
-            box.setChecked(item.optBoolean("done"));
-            box.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                JSONObject workout = dayArray("workouts").optJSONObject(index);
-                if (workout != null) {
-                    put(workout, "done", isChecked);
-                    store.save(database);
-                    showWorkouts();
-                }
-            });
-            root.addView(box);
+            root.addView(workoutCard(item, i));
         }
+    }
+
+    private View workoutCard(JSONObject item, int index) {
+        String zone = "upper".equals(item.optString("zone")) ? "Верх" : "Низ";
+        String value = zone + " · " + item.optInt("sets", 1) + " подх. · " + item.optInt("reps", 0) + " повт.";
+        LinearLayout card = editableCard(item.optString("exercise"), value, BLUE);
+        CheckBox done = checkItem("Выполнено");
+        done.setChecked(item.optBoolean("done"));
+        done.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            JSONObject workout = dayArray("workouts").optJSONObject(index);
+            if (workout != null) {
+                put(workout, "done", isChecked);
+                store.save(database);
+                showWorkouts();
+            }
+        });
+        card.addView(done);
+        card.addView(editDeleteRow(v -> showEditWorkout(index), v -> {
+            dayArray("workouts").remove(index);
+            saveAnd(() -> showWorkouts());
+        }));
+        return card;
+    }
+
+    private void showEditWorkout(int index) {
+        screen = "workout_edit";
+        JSONObject item = dayArray("workouts").optJSONObject(index);
+        if (item == null) {
+            showWorkouts();
+            return;
+        }
+        LinearLayout root = section("Тренировки", "Редактирование");
+        Spinner zone = spinner(new String[]{"Верх", "Низ"});
+        setSpinner(zone, "upper".equals(item.optString("zone")) ? "Верх" : "Низ");
+        Spinner exercise = spinner("upper".equals(item.optString("zone")) ? UPPER_EXERCISES : LOWER_EXERCISES);
+        setSpinner(exercise, item.optString("exercise"));
+        EditText sets = input("Количество подходов");
+        sets.setInputType(InputType.TYPE_CLASS_NUMBER);
+        sets.setText(String.valueOf(item.optInt("sets", 1)));
+        EditText reps = input("Повторы в подходе");
+        reps.setInputType(InputType.TYPE_CLASS_NUMBER);
+        reps.setText(String.valueOf(item.optInt("reps", 0)));
+        CheckBox done = checkItem("Выполнено");
+        done.setChecked(item.optBoolean("done"));
+        root.addView(zone);
+        root.addView(exercise);
+        root.addView(sets);
+        root.addView(reps);
+        root.addView(done);
+        root.addView(space(2));
+        root.addView(button("Сохранить", BLUE, v -> {
+            String selectedZone = selected(zone).equals("Верх") ? "upper" : "lower";
+            put(item, "zone", selectedZone);
+            put(item, "exercise", selected(exercise));
+            put(item, "sets", parseInt(text(sets), 1));
+            put(item, "reps", parseInt(text(reps), 0));
+            put(item, "done", done.isChecked());
+            saveAnd(() -> showWorkouts());
+        }));
+        root.addView(button("Удалить", RED, v -> {
+            dayArray("workouts").remove(index);
+            saveAnd(() -> showWorkouts());
+        }));
+        setContentView(scroll(root));
     }
 
     private void showMood() {
         screen = "mood";
         LinearLayout root = section("Эмоции", "Отметка состояния дня");
         int current = dayObject("mood").optInt("level", 0);
-        root.addView(progressCard(moodEmoji(current) + " Настроение", current, 5, CYAN));
         root.addView(body("Выбери состояние дня"));
 
         LinearLayout moodRow = row();
-        String[] labels = {"😣", "🙁", "😐", "🙂", "🔥"};
-        String[] moods = {"Очень плохо", "Плохо", "Нормально", "Хорошо", "Отлично"};
+        String[] labels = {"\uD83D\uDC80", "\uD83D\uDE08", "\uD83D\uDE11", "\uD83D\uDE0E", "\uD83D\uDC9C"};
+        String[] moods = {"\u0427\u0435\u0440\u0435\u043f\u043e\u043a", "\u0414\u0435\u043c\u043e\u043d", "\u041e\u0437\u0430\u0434\u0430\u0447\u0435\u043d", "\u041a\u0440\u0443\u0442\u043e", "\u0422\u0435\u043f\u043b\u043e"};
         for (int i = 0; i < labels.length; i++) {
             int level = i + 1;
             TextView chip = moodChip(labels[i], current == level);
@@ -262,36 +414,53 @@ public class MainActivity extends Activity {
                 JSONObject mood = dayObject("mood");
                 put(mood, "level", level);
                 put(mood, "label", moods[level - 1]);
+                put(mood, "custom", "");
                 saveAnd(() -> showMood());
             });
             moodRow.addView(chip, new LinearLayout.LayoutParams(0, dp(58), 1));
         }
         root.addView(moodRow);
+        root.addView(space(4));
 
-        EditText note = input("Короткая заметка");
-        note.setMinLines(3);
+        EditText custom = input("Одно слово рядом с эмоцией");
+        custom.setMinLines(1);
+        custom.setMaxLines(1);
+        custom.setText(dayObject("mood").optString("custom", ""));
+        EditText note = input("Описание");
+        note.setMinLines(2);
+        note.setMaxLines(3);
         note.setText(dayObject("mood").optString("note", ""));
+        root.addView(custom);
         root.addView(note);
-        root.addView(button("Сохранить заметку", CYAN, v -> {
+        root.addView(space(2));
+        root.addView(button("Сохранить", CYAN, v -> {
+            put(dayObject("mood"), "custom", firstWord(text(custom)));
             put(dayObject("mood"), "note", text(note));
             saveAnd(() -> showMood());
         }));
-        root.addView(infoCard("Сводка", moodSummary()));
+        if (current > 0 || !dayObject("mood").optString("custom", "").isEmpty() || !dayObject("mood").optString("note", "").isEmpty()) {
+            LinearLayout saved = editableCard("Сводка", moodSummary(), CYAN);
+            saved.addView(button("Удалить", RED, v -> {
+                day().remove("mood");
+                saveAnd(() -> showMood());
+            }));
+            root.addView(saved);
+        }
         setContentView(scroll(root));
     }
 
     private void showFinance() {
         screen = "finance";
         LinearLayout root = section("Финансы", "Доходы, расходы, итог дня");
-        root.addView(infoCard("Итог", financeSummary()));
+        root.addView(infoCard("Итог", financeSummary(), financeIsPositive() ? GREEN : RED));
         EditText amount = input("Сумма");
         amount.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
         EditText note = input("Описание");
         root.addView(amount);
         root.addView(note);
         LinearLayout actionRow = row();
-        actionRow.addView(button("Доход", CYAN, v -> addFinance(amount, note, "income")), actionParams(true));
-        actionRow.addView(button("Расход", BLUE, v -> addFinance(amount, note, "expense")), actionParams(false));
+        actionRow.addView(button("\u0414\u043e\u0445\u043e\u0434", INCOME, v -> addFinance(amount, note, "income")), actionParams(true));
+        actionRow.addView(button("\u0420\u0430\u0441\u0445\u043e\u0434", EXPENSE, v -> addFinance(amount, note, "expense")), actionParams(false));
         root.addView(actionRow);
         addFinanceList(root);
         setContentView(scroll(root));
@@ -316,10 +485,51 @@ public class MainActivity extends Activity {
         for (int i = items.length() - 1; i >= 0; i--) {
             JSONObject item = items.optJSONObject(i);
             if (item == null) continue;
-            boolean income = "income".equals(item.optString("type"));
-            String sign = income ? "+" : "-";
-            root.addView(infoCard(sign + item.optDouble("amount"), item.optString("note"), income ? CYAN : BLUE));
+            root.addView(financeCard(item, i));
         }
+    }
+
+    private View financeCard(JSONObject item, int index) {
+        boolean income = "income".equals(item.optString("type"));
+        String title = (income ? "↗ Доход " : "↘ Расход ") + formatMoney(item.optDouble("amount"));
+        LinearLayout card = editableCard(title, item.optString("note"), income ? GREEN : RED);
+        card.addView(editDeleteRow(v -> showEditFinance(index), v -> {
+            dayArray("finance").remove(index);
+            saveAnd(() -> showFinance());
+        }));
+        return card;
+    }
+
+    private void showEditFinance(int index) {
+        screen = "finance_edit";
+        JSONObject item = dayArray("finance").optJSONObject(index);
+        if (item == null) {
+            showFinance();
+            return;
+        }
+        LinearLayout root = section("Финансы", "Редактирование");
+        Spinner type = spinner(new String[]{"Доход", "Расход"});
+        setSpinner(type, "income".equals(item.optString("type")) ? "Доход" : "Расход");
+        EditText amount = input("Сумма");
+        amount.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
+        amount.setText(formatMoney(item.optDouble("amount")));
+        EditText note = input("Описание");
+        note.setText(item.optString("note"));
+        root.addView(type);
+        root.addView(amount);
+        root.addView(note);
+        root.addView(button("Сохранить", GREEN, v -> {
+            if (empty(amount)) return;
+            put(item, "type", selected(type).equals("Доход") ? "income" : "expense");
+            put(item, "amount", parseAmount(text(amount)));
+            put(item, "note", text(note));
+            saveAnd(() -> showFinance());
+        }));
+        root.addView(button("Удалить", RED, v -> {
+            dayArray("finance").remove(index);
+            saveAnd(() -> showFinance());
+        }));
+        setContentView(scroll(root));
     }
 
     private void showHistory() {
@@ -347,7 +557,7 @@ public class MainActivity extends Activity {
         root.addView(infoCard("Задачи", taskSummary(date), PURPLE));
         root.addView(infoCard("Тренировки", workoutSummary(date), BLUE));
         root.addView(infoCard("Эмоции", moodSummary(date), CYAN));
-        root.addView(infoCard("Финансы", financeSummary(date), GREEN));
+        root.addView(infoCard("Финансы", financeSummary(date), financeIsPositive(date) ? GREEN : RED));
         setContentView(scroll(root));
     }
 
@@ -368,18 +578,54 @@ public class MainActivity extends Activity {
         TextView heading = new TextView(this);
         heading.setText(title);
         heading.setTextColor(TEXT);
-        heading.setTextSize(30);
+        heading.setTextSize(title.equals(todayLabel) ? 34 : 30);
         heading.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         heading.setIncludeFontPadding(false);
         root.addView(heading);
-        root.addView(space(14));
+        if (!overline.isEmpty()) {
+            root.addView(space(14));
+        }
         return root;
     }
 
     private LinearLayout section(String title, String overline) {
-        LinearLayout root = base(title, overline);
-        root.addView(button("← Главный экран", PANEL_2, v -> showHome()));
-        root.addView(space(8));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(14), dp(18), dp(14), dp(24));
+        root.setBackgroundColor(BG);
+
+        LinearLayout header = row();
+        TextView back = new TextView(this);
+        back.setText("←");
+        back.setTextColor(TEXT);
+        back.setTextSize(30);
+        back.setGravity(Gravity.CENTER);
+        back.setOnClickListener(v -> showHome());
+        header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(46)));
+
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.setGravity(Gravity.CENTER);
+        TextView small = new TextView(this);
+        small.setText(overline);
+        small.setTextColor(MUTED);
+        small.setTextSize(11);
+        small.setGravity(Gravity.CENTER);
+        small.setAllCaps(true);
+        TextView heading = new TextView(this);
+        heading.setText(title);
+        heading.setTextColor(TEXT);
+        heading.setTextSize(26);
+        heading.setGravity(Gravity.CENTER);
+        heading.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        heading.setIncludeFontPadding(false);
+        titleBox.addView(small);
+        titleBox.addView(heading);
+        header.addView(titleBox, new LinearLayout.LayoutParams(0, dp(48), 1));
+        header.addView(new Space(this), new LinearLayout.LayoutParams(dp(44), dp(46)));
+
+        root.addView(header);
+        root.addView(space(12));
         return root;
     }
 
@@ -396,14 +642,22 @@ public class MainActivity extends Activity {
         strip.setOrientation(LinearLayout.VERTICAL);
         strip.setPadding(dp(12), dp(10), dp(12), dp(10));
         strip.setBackground(panelBg(SURFACE, LINE, RADIUS));
-        strip.addView(body("Данные хранятся локально. Интернет и разрешения не используются."));
+        strip.addView(body("Локально · без интернета · " + taskSummary() + " · " + workoutSummary()));
         return strip;
     }
 
-    private View homeTile(String icon, String title, String value, int done, int total, int accent, View.OnClickListener listener) {
+    private View miniStatsRow() {
+        LinearLayout stats = row();
+        stats.addView(pill(taskCategorySummary(), PURPLE), new LinearLayout.LayoutParams(0, dp(38), 1));
+        stats.addView(pill(moodSummaryShort(), CYAN), new LinearLayout.LayoutParams(0, dp(38), 1));
+        stats.addView(pill(financeSummaryShort(), financeIsPositive() ? GREEN : RED), new LinearLayout.LayoutParams(0, dp(38), 1));
+        return stats;
+    }
+
+    private View homeTile(String icon, String title, String value, int accent, boolean showProgress, int done, int total, String status, View.OnClickListener listener) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setGravity(Gravity.TOP);
         tile.setPadding(dp(14), dp(12), dp(14), dp(12));
         tile.setClickable(true);
         tile.setOnClickListener(listener);
@@ -415,7 +669,7 @@ public class MainActivity extends Activity {
         iconView.setTextSize(30);
         iconView.setGravity(Gravity.START);
         iconView.setTypeface(Typeface.DEFAULT_BOLD);
-        tile.addView(iconView);
+        tile.addView(iconView, new LinearLayout.LayoutParams(-1, dp(38)));
 
         TextView titleView = new TextView(this);
         titleView.setText(title);
@@ -423,17 +677,26 @@ public class MainActivity extends Activity {
         titleView.setTextSize(20);
         titleView.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         titleView.setIncludeFontPadding(false);
-        tile.addView(titleView);
+        tile.addView(titleView, new LinearLayout.LayoutParams(-1, dp(28)));
 
         TextView valueView = body(value);
-        valueView.setMaxLines(2);
-        tile.addView(valueView);
-        tile.addView(miniBar(done, total, accent));
+        if (value.startsWith("↗")) {
+            valueView.setTextColor(INCOME);
+        } else if (value.startsWith("↘")) {
+            valueView.setTextColor(EXPENSE);
+        }
+        valueView.setMaxLines(1);
+        tile.addView(valueView, new LinearLayout.LayoutParams(-1, dp(34)));
+        if (showProgress) {
+            tile.addView(miniBar(done, total, accent));
+        } else if (!status.isEmpty()) {
+            tile.addView(statusEmoji(status, accent));
+        }
         return tile;
     }
 
     private LinearLayout.LayoutParams tileParams(boolean left) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(164), 1);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(150), 1);
         params.setMargins(left ? 0 : dp(6), dp(6), left ? dp(6) : 0, dp(6));
         return params;
     }
@@ -450,7 +713,7 @@ public class MainActivity extends Activity {
         card.setPadding(dp(14), dp(12), dp(14), dp(12));
         card.setBackground(panelBg(PANEL, accent, RADIUS));
         card.addView(subtitle(title));
-        card.addView(body(done + "/" + total));
+        card.addView(body(done + "/" + total + " подходов"));
         card.addView(miniBar(done, Math.max(total, 1), accent));
         setMargins(card, 0, dp(4), 0, dp(10));
         return card;
@@ -460,7 +723,6 @@ public class MainActivity extends Activity {
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.HORIZONTAL);
         outer.setBackground(rounded(Color.rgb(25, 34, 45), dp(2)));
-        outer.setPadding(0, 0, 0, 0);
         int safeTotal = Math.max(total, 1);
         int safeDone = Math.max(0, Math.min(done, safeTotal));
 
@@ -472,6 +734,17 @@ public class MainActivity extends Activity {
         return outer;
     }
 
+    private View statusEmoji(String value, int accent) {
+        TextView status = new TextView(this);
+        status.setText(value);
+        status.setTextColor("\u2197".contentEquals(value) ? INCOME : ("\u2198".contentEquals(value) ? EXPENSE : accent));
+        status.setTextSize(20);
+        status.setTypeface(Typeface.DEFAULT_BOLD);
+        status.setGravity(Gravity.START);
+        status.setPadding(0, dp(2), 0, 0);
+        return status;
+    }
+
     private View infoCard(String title, String value) {
         return infoCard(title, value, LINE, null);
     }
@@ -481,18 +754,30 @@ public class MainActivity extends Activity {
     }
 
     private View infoCard(String title, String value, int accent, View.OnClickListener listener) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
-        card.setBackground(panelBg(PANEL, accent, RADIUS));
+        LinearLayout card = editableCard(title, value, accent);
         if (listener != null) {
             card.setClickable(true);
             card.setOnClickListener(listener);
         }
+        return card;
+    }
+
+    private LinearLayout editableCard(String title, String value, int accent) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(panelBg(PANEL, accent, RADIUS));
         card.addView(subtitle(title));
         card.addView(body(value == null || value.isEmpty() ? "Без описания" : value));
         setMargins(card, 0, dp(5), 0, dp(7));
         return card;
+    }
+
+    private View editDeleteRow(View.OnClickListener edit, View.OnClickListener delete) {
+        LinearLayout actions = row();
+        actions.addView(button("Изменить", PANEL_2, edit), actionParams(true));
+        actions.addView(button("Удалить", RED, delete), actionParams(false));
+        return actions;
     }
 
     private Button button(String label, int color, View.OnClickListener listener) {
@@ -505,6 +790,9 @@ public class MainActivity extends Activity {
         button.setBackground(panelBg(color, LINE, RADIUS));
         button.setOnClickListener(listener);
         button.setPadding(dp(12), 0, dp(12), 0);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
+        params.setMargins(0, dp(5), 0, dp(8));
+        button.setLayoutParams(params);
         return button;
     }
 
@@ -527,6 +815,17 @@ public class MainActivity extends Activity {
         chip.setGravity(Gravity.CENTER);
         chip.setBackground(panelBg(selected ? Color.rgb(20, 45, 48) : PANEL_2, selected ? CYAN : LINE, RADIUS));
         return chip;
+    }
+
+    private TextView pill(String text, int accent) {
+        TextView pill = new TextView(this);
+        pill.setText(text);
+        pill.setTextColor(TEXT);
+        pill.setTextSize(11);
+        pill.setGravity(Gravity.CENTER);
+        pill.setSingleLine(true);
+        pill.setBackground(panelBg(SURFACE, accent, RADIUS));
+        return pill;
     }
 
     private TextView subtitle(String text) {
@@ -567,10 +866,37 @@ public class MainActivity extends Activity {
         input.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         input.setPadding(dp(12), dp(10), dp(12), dp(10));
         input.setBackground(panelBg(PANEL_2, LINE, RADIUS));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
         params.setMargins(0, dp(5), 0, dp(8));
         input.setLayoutParams(params);
         return input;
+    }
+
+    private Spinner spinner(String[] values) {
+        Spinner spinner = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, values);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setBackground(panelBg(PANEL_2, LINE, RADIUS));
+        spinner.setPadding(dp(8), dp(8), dp(8), dp(8));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
+        params.setMargins(0, dp(5), 0, dp(8));
+        spinner.setLayoutParams(params);
+        return spinner;
+    }
+
+    private void setSpinner(Spinner spinner, String value) {
+        for (int i = 0; i < spinner.getCount(); i++) {
+            if (String.valueOf(spinner.getItemAtPosition(i)).equals(value)) {
+                spinner.setSelection(i);
+                return;
+            }
+        }
+    }
+
+    private String selected(Spinner spinner) {
+        Object item = spinner.getSelectedItem();
+        return item == null ? "" : String.valueOf(item);
     }
 
     private LinearLayout row() {
@@ -658,6 +984,28 @@ public class MainActivity extends Activity {
         return done + "/" + total + " выполнено";
     }
 
+    private String taskCategorySummary() {
+        JSONArray tasks = dayArray("tasks");
+        int urgent = 0;
+        int later = 0;
+        int skip = 0;
+        for (int i = 0; i < tasks.length(); i++) {
+            JSONObject task = tasks.optJSONObject(i);
+            if (task == null) continue;
+            String type = task.optString("type");
+            if ("Срочно".equals(type)) urgent++;
+            else if ("Отложить".equals(type)) later++;
+            else skip++;
+        }
+        return "\u26A1 " + urgent + "  \u23F3 " + later + "  \uD83D\uDCA4 " + skip;
+    }
+
+    private String taskEmoji(String type) {
+        if ("Срочно".equals(type)) return "🔴";
+        if ("Отложить".equals(type)) return "⚪";
+        return "⚫";
+    }
+
     private String workoutSummary() {
         return workoutSummary(today);
     }
@@ -666,7 +1014,12 @@ public class MainActivity extends Activity {
         JSONArray items = day(date).optJSONArray("workouts");
         int total = items == null ? 0 : items.length();
         int done = items == null ? 0 : completed(items);
-        return done + "/" + total + " подходов";
+        int goal = date.equals(today) ? workoutGoal() : Math.max(total, 1);
+        return done + "/" + goal + " подходов · " + total + " упр.";
+    }
+
+    private int workoutGoal() {
+        return Math.max(1, dayObject("workoutMeta").optInt("goal", 8));
     }
 
     private String moodSummary() {
@@ -676,24 +1029,39 @@ public class MainActivity extends Activity {
     private String moodSummary(String date) {
         JSONObject mood = day(date).optJSONObject("mood");
         if (mood == null || mood.optInt("level", 0) == 0) return "Настроение не выбрано";
-        String note = mood.optString("note", "");
-        return moodEmoji(mood.optInt("level")) + " " + mood.optInt("level") + "/5 · " + mood.optString("label") + (note.isEmpty() ? "" : "\n" + note);
+        String custom = mood.optString("custom", "");
+        String label = custom.isEmpty() ? mood.optString("label") : custom;
+        return moodEmoji(mood.optInt("level")) + " " + label;
     }
 
     private String moodSummaryShort() {
         JSONObject mood = dayObject("mood");
+        if (mood.optInt("level", 0) == 0) return "🤔 Не выбрано";
+        String custom = mood.optString("custom", "");
+        return moodEmoji(mood.optInt("level")) + " " + (custom.isEmpty() ? mood.optString("label") : custom);
+    }
+
+    private String moodLabelShort() {
+        JSONObject mood = dayObject("mood");
         if (mood.optInt("level", 0) == 0) return "Не выбрано";
-        return moodEmoji(mood.optInt("level")) + " " + mood.optString("label");
+        String custom = mood.optString("custom", "");
+        return custom.isEmpty() ? mood.optString("label") : custom;
+    }
+
+    private String moodInlineStatus() {
+        JSONObject mood = dayObject("mood");
+        if (mood.optInt("level", 0) == 0) return "🤔 Не выбрано";
+        return moodEmoji(mood.optInt("level")) + " " + moodLabelShort();
     }
 
     private String moodEmoji(int level) {
         switch (level) {
-            case 1: return "😣";
-            case 2: return "🙁";
-            case 3: return "😐";
-            case 4: return "🙂";
-            case 5: return "🔥";
-            default: return "?";
+            case 1: return "\uD83D\uDC80";
+            case 2: return "\uD83D\uDE08";
+            case 3: return "\uD83D\uDE11";
+            case 4: return "\uD83D\uDE0E";
+            case 5: return "\uD83D\uDC9C";
+            default: return "🤔";
         }
     }
 
@@ -708,14 +1076,31 @@ public class MainActivity extends Activity {
 
     private String financeSummaryShort() {
         double[] totals = financeTotals(today);
-        return "Профит " + formatMoney(totals[0] - totals[1]);
+        if (totals[0] >= totals[1]) {
+            return "↗ " + formatMoney(totals[0]) + " доход";
+        }
+        return "↘ " + formatMoney(totals[1]) + " расход";
     }
 
-    private int financeProgress() {
+    private String financeAmountShort() {
         double[] totals = financeTotals(today);
-        double income = Math.max(totals[0], 1);
-        double profit = Math.max(0, totals[0] - totals[1]);
-        return (int) Math.min(100, Math.round((profit / income) * 100));
+        if (totals[0] >= totals[1]) {
+            return "+" + formatMoney(totals[0]);
+        }
+        return "-" + formatMoney(totals[1]);
+    }
+
+    private String financeInlineStatus() {
+        return (financeIsPositive() ? "↗ " : "↘ ") + financeAmountShort();
+    }
+
+    private boolean financeIsPositive() {
+        return financeIsPositive(today);
+    }
+
+    private boolean financeIsPositive(String date) {
+        double[] totals = financeTotals(date);
+        return totals[0] >= totals[1];
     }
 
     private double[] financeTotals(String date) {
@@ -744,7 +1129,9 @@ public class MainActivity extends Activity {
         int done = 0;
         for (int i = 0; i < array.length(); i++) {
             JSONObject item = array.optJSONObject(i);
-            if (item != null && item.optBoolean("done")) done++;
+            if (item != null && item.optBoolean("done")) {
+                done += Math.max(1, item.optInt("sets", 1));
+            }
         }
         return done;
     }
@@ -761,9 +1148,11 @@ public class MainActivity extends Activity {
         return editText.getText().toString().trim();
     }
 
-    private String textOr(EditText editText, String fallback) {
-        String value = text(editText);
-        return value.isEmpty() ? fallback : value;
+    private String firstWord(String value) {
+        String cleaned = value.trim();
+        if (cleaned.isEmpty()) return "";
+        String[] parts = cleaned.split("\\s+");
+        return parts.length == 0 ? "" : parts[0];
     }
 
     private double parseAmount(String value) {
@@ -771,6 +1160,14 @@ public class MainActivity extends Activity {
             return Double.parseDouble(value.replace(",", "."));
         } catch (NumberFormatException ex) {
             return 0;
+        }
+    }
+
+    private int parseInt(String value, int fallback) {
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (Exception ex) {
+            return fallback;
         }
     }
 
@@ -789,6 +1186,13 @@ public class MainActivity extends Activity {
 
     private void toast(String text) {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+
+    private String displayDate(Date date) {
+        String[] months = {"Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"};
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(date);
+        return months[calendar.get(Calendar.MONTH)] + " " + String.format(Locale.US, "%02d", calendar.get(Calendar.DAY_OF_MONTH));
     }
 
     private int dp(int value) {
